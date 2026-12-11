@@ -1,4 +1,4 @@
-# fuelgauge: folder, git branch, color-coded progress bars
+# fuelgauge: folder, git branch, model, effort, color-coded progress bars
 # Windows PowerShell 5.1 and PowerShell 7+
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
@@ -8,6 +8,7 @@ try { $data = $raw | ConvertFrom-Json } catch { $data = $null }
 $e = [char]27
 $RESET = "$e[0m"; $BOLD = "$e[1m"; $DIM = "$e[2m"
 $CYAN = "$e[36m"; $MAGENTA = "$e[35m"; $YELLOW = "$e[33m"
+$GREEN_C = "$e[38;5;114m"; $YELLOW_C = "$e[38;5;221m"; $RED_C = "$e[38;5;203m"
 
 function Get-PropOrDefault($obj, $path, $default) {
     try {
@@ -20,19 +21,25 @@ function Get-PropOrDefault($obj, $path, $default) {
     } catch { return $default }
 }
 
-$cwd      = Get-PropOrDefault $data @('workspace','current_dir') (Get-PropOrDefault $data @('cwd') (Get-Location).Path)
-$ctx      = [int][math]::Floor([double](Get-PropOrDefault $data @('context_window','used_percentage') 0))
-$fivehr   = [int][math]::Floor([double](Get-PropOrDefault $data @('rate_limits','five_hour','used_percentage') 0))
-$sevenday = [int][math]::Floor([double](Get-PropOrDefault $data @('rate_limits','seven_day','used_percentage') 0))
+$cwd = Get-PropOrDefault $data @('workspace','current_dir') (Get-PropOrDefault $data @('cwd') (Get-Location).Path)
+$ctx = [int][math]::Floor([double](Get-PropOrDefault $data @('context_window','used_percentage') 0))
+
+# 5h/7d are $null when Claude Code doesn't send them (API users, before the first reply)
+$fivehrRaw   = Get-PropOrDefault $data @('rate_limits','five_hour','used_percentage') $null
+$sevendayRaw = Get-PropOrDefault $data @('rate_limits','seven_day','used_percentage') $null
+$fiveReset   = Get-PropOrDefault $data @('rate_limits','five_hour','resets_at') $null
+$effort      = Get-PropOrDefault $data @('effort','level') ""
+$added       = Get-PropOrDefault $data @('cost','total_lines_added') $null
+$removed     = Get-PropOrDefault $data @('cost','total_lines_removed') $null
 
 $modelRaw = if ($data) { $data.model } else { $null }
-$model = ""
+$model = ""; $modelId = ""
 if ($modelRaw -is [string]) {
-    $model = $modelRaw
+    $model = $modelRaw; $modelId = $modelRaw
 } elseif ($modelRaw) {
     $dn = Get-PropOrDefault $modelRaw @('display_name') ""
-    $id = Get-PropOrDefault $modelRaw @('id') ""
-    if ($dn) { $model = $dn } elseif ($id) { $model = $id }
+    $modelId = Get-PropOrDefault $modelRaw @('id') ""
+    if ($dn) { $model = $dn } elseif ($modelId) { $model = $modelId }
 }
 if ($model -and $model.StartsWith("claude-")) {
     $model = $model.Substring(7)
@@ -44,7 +51,7 @@ $userProfile = [System.Environment]::GetFolderPath('UserProfile')
 $folder = if ($cwd -eq $userProfile) { "~" } else { Split-Path -Leaf $cwd }
 if (-not $folder) { $folder = "~" }
 
-# --- Git branch ---
+# --- Git branch, with * when there are uncommitted changes ---
 $branch = ""
 if (Test-Path $cwd) {
     Push-Location $cwd
@@ -53,28 +60,98 @@ if (Test-Path $cwd) {
         if (-not $branch) {
             $branch = & git --no-optional-locks rev-parse --short HEAD 2>$null
         }
+        if ($branch) {
+            $dirty = & git --no-optional-locks status --porcelain 2>$null | Select-Object -First 1
+            if ($dirty) { $branch = "$branch*" }
+        }
     } catch {} finally { Pop-Location }
 }
 
-function Make-Bar([int]$pct, [string]$label) {
+# --- Effort: green at the model's default, yellow below, red above ---
+# Anthropic defaults: medium on Opus 5.5 and Haiku 5.5, high elsewhere.
+$effortRank = @{ low = 1; medium = 2; high = 3; xhigh = 4; max = 5 }
+$effortStr = ""
+if ($effort) {
+    $defaultEffort = if ($modelId -match 'opus-5-5|haiku-5-5') { "medium" } else { "high" }
+    $cur = if ($effortRank.ContainsKey($effort)) { $effortRank[$effort] } else { 0 }
+    $def = $effortRank[$defaultEffort]
+    if     ($cur -eq 0)    { $ecolor = $DIM }
+    elseif ($cur -eq $def) { $ecolor = $GREEN_C }
+    elseif ($cur -lt $def) { $ecolor = $YELLOW_C }
+    else                   { $ecolor = $RED_C }
+    $effortStr = "${DIM}effort $RESET$ecolor$effort$RESET"
+}
+
+# Plain colored percentage by default; set FUELGAUGE_BARS=1 to add progress bars.
+$showBars = @('1','true','yes','on') -contains "$env:FUELGAUGE_BARS".ToLower()
+
+function Make-Bar([int]$pct, [string]$label, [string]$color) {
+    if (-not $showBars) {
+        return ("{0}{1}{2} {3}{4}%{5}" -f $DIM, $label, $RESET, $color, $pct, $RESET)
+    }
     $width = 10
-    $filled = [math]::Min([int][math]::Floor(($pct * $width + 50) / 100), $width)
+    $filled = [math]::Max([math]::Min([int][math]::Floor(($pct * $width + 50) / 100), $width), 0)
     $empty  = $width - $filled
-
-    if     ($pct -ge 90) { $color = "$e[38;5;203m" }
-    elseif ($pct -ge 70) { $color = "$e[38;5;221m" }
-    else                 { $color = "$e[38;5;114m" }
-
     $bar = ("█" * $filled) + ("░" * $empty)
-    return ("{0}{1} {2}{3}{4} {5,3}%{6}" -f $DIM, $label, $color, $bar, $RESET, $pct, $RESET)
+    return ("{0}{1}{2} {3}{4}{5} {6,3}%{7}" -f $DIM, $label, $RESET, $color, $bar, $RESET, $pct, $RESET)
+}
+
+# Context is % used: green under 50, yellow 50-79, red 80+
+function Get-UsedColor([int]$pct) {
+    if     ($pct -ge 80) { return $RED_C }
+    elseif ($pct -ge 50) { return $YELLOW_C }
+    else                 { return $GREEN_C }
+}
+
+# Rate limits are % left: green 50+, yellow 20-49, red under 20
+function Get-LeftColor([int]$pct) {
+    if     ($pct -ge 50) { return $GREEN_C }
+    elseif ($pct -ge 20) { return $YELLOW_C }
+    else                 { return $RED_C }
+}
+
+function Make-LeftBar($usedRaw, [string]$label) {
+    $left = [math]::Max(100 - [int][math]::Floor([double]$usedRaw), 0)
+    return (Make-Bar $left $label (Get-LeftColor $left))
+}
+
+# --- Time until the 5h window resets (epoch s/ms, ISO string, or DateTime) ---
+$resetStr = ""
+if ($null -ne $fiveReset) {
+    $resetAt = $null
+    try {
+        if ($fiveReset -is [DateTime]) {
+            $resetAt = $fiveReset.ToUniversalTime()
+        } elseif ($fiveReset -is [string]) {
+            $resetAt = [DateTimeOffset]::Parse($fiveReset, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+        } else {
+            $n = [double]$fiveReset
+            if ($n -gt 1e12) { $n = $n / 1000 }
+            $resetAt = [DateTimeOffset]::FromUnixTimeSeconds([long][math]::Floor($n)).UtcDateTime
+        }
+    } catch { $resetAt = $null }
+    if ($resetAt) {
+        $secs = [long][math]::Floor(($resetAt - [DateTime]::UtcNow).TotalSeconds)
+        if ($secs -gt 0) {
+            $h = [math]::Floor($secs / 3600); $m = [math]::Floor(($secs % 3600) / 60)
+            if ($h -gt 0) { $resetStr = " ${DIM}resets ${h}h${m}m$RESET" }
+            else          { $resetStr = " ${DIM}resets ${m}m$RESET" }
+        }
+    }
 }
 
 $sep = "$DIM │ $RESET"
 $out = "$BOLD$MAGENTA$folder$RESET"
-if ($branch) { $out += $sep + "$CYAN($branch)$RESET" }
-if ($model)  { $out += $sep + "$DIM$YELLOW$model$RESET" }
-$out += $sep + (Make-Bar $ctx "ctx")
-$out += $sep + (Make-Bar $fivehr "5h")
-$out += $sep + (Make-Bar $sevenday "7d")
+if ($branch)    { $out += $sep + "$CYAN($branch)$RESET" }
+if ($model)     { $out += $sep + "$DIM$YELLOW$model$RESET" }
+if ($effortStr) { $out += $sep + $effortStr }
+$out += $sep + (Make-Bar $ctx "ctx" (Get-UsedColor $ctx))
+if ($null -ne $fivehrRaw)   { $out += $sep + (Make-LeftBar $fivehrRaw "5h left") + $resetStr }
+if ($null -ne $sevendayRaw) { $out += $sep + (Make-LeftBar $sevendayRaw "7d left") }
+if (($null -ne $added) -or ($null -ne $removed)) {
+    $a = if ($null -ne $added) { $added } else { 0 }
+    $r = if ($null -ne $removed) { $removed } else { 0 }
+    $out += $sep + "$GREEN_C+$a$RESET $RED_C-$r$RESET"
+}
 
 [Console]::Out.Write($out)

@@ -1,7 +1,7 @@
 {
   "name": "fuelgauge",
-  "version": "0.1.0",
-  "description": "A cross-platform status line for Claude Code showing folder, git branch, and color-coded progress bars for context, 5-hour, and 7-day usage.",
+  "version": "0.2.0",
+  "description": "A cross-platform status line for Claude Code showing folder, git branch, model, effort, and color-coded context use and 5-hour and 7-day limits left, with optional progress bars.",
   "author": {
     "name": "Aditya Arakeri"
   },

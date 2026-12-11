@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# fuelgauge: folder, git branch, color-coded progress bars
+# fuelgauge: folder, git branch, model, effort, color-coded progress bars
 # Works on macOS, Linux, WSL2
 
 input=$(cat)
 
 # --- Style ---
 BOLD='\033[1m'; DIM='\033[2m'; RESET='\033[0m'
-CYAN='\033[36m'; MAGENTA='\033[35m'
+CYAN='\033[36m'; MAGENTA='\033[35m'; YELLOW='\033[33m'
+GREEN_C='\033[38;5;114m'; YELLOW_C='\033[38;5;221m'; RED_C='\033[38;5;203m'
 
 # --- Parse JSON (jq) ---
 if ! command -v jq >/dev/null 2>&1; then
@@ -14,11 +15,24 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
-cwd=$(printf '%s' "$input"      | jq -r '.workspace.current_dir // .cwd // "."')
-ctx=$(printf '%s' "$input"      | jq -r '(.context_window.used_percentage // 0) | floor')
-fivehr=$(printf '%s' "$input"   | jq -r '(.rate_limits.five_hour.used_percentage // 0) | floor')
-sevenday=$(printf '%s' "$input" | jq -r '(.rate_limits.seven_day.used_percentage // 0) | floor')
-model=$(printf '%s' "$input"    | jq -r 'if (.model | type) == "object" then (.model.display_name // .model.id // "") else (.model // "") end')
+j() { printf '%s' "$input" | jq -r "$1"; }
+
+cwd=$(j '.workspace.current_dir // .cwd // "."')
+ctx=$(j '(.context_window.used_percentage // 0) | floor')
+# 5h/7d are empty when Claude Code doesn't send them (API users, before the first reply)
+fivehr=$(j '.rate_limits.five_hour.used_percentage // empty | floor')
+sevenday=$(j '.rate_limits.seven_day.used_percentage // empty | floor')
+model=$(j 'if (.model | type) == "object" then (.model.display_name // .model.id // "") else (.model // "") end')
+model_id=$(j 'if (.model | type) == "object" then (.model.id // "") else (.model // "") end')
+effort=$(j '.effort.level // empty')
+added=$(j '.cost.total_lines_added // empty')
+removed=$(j '.cost.total_lines_removed // empty')
+# 5h reset as epoch seconds; accepts epoch s/ms or an ISO-8601 string
+five_reset=$(j '
+  .rate_limits.five_hour.resets_at // empty
+  | if type == "number" then (if . > 1e12 then ./1000 else . end | floor)
+    else (try (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) catch empty)
+    end')
 
 # Shorten fallback model ids: claude-sonnet-4-6 → sonnet-4.6
 if [[ -n "$model" && "$model" == claude-* ]]; then
@@ -31,37 +45,99 @@ folder="${cwd/#$HOME/~}"
 folder="${folder##*/}"
 [ -z "$folder" ] && folder="~"
 
-# --- Git branch (fast, silent) ---
+# --- Git branch, with * when there are uncommitted changes ---
 branch=$(git -C "$cwd" --no-optional-locks symbolic-ref --short HEAD 2>/dev/null \
       || git -C "$cwd" --no-optional-locks rev-parse --short HEAD 2>/dev/null)
+if [ -n "$branch" ] && [ -n "$(git -C "$cwd" --no-optional-locks status --porcelain 2>/dev/null | head -1)" ]; then
+  branch="${branch}*"
+fi
 
-# --- Color-coded progress bar ---
+# --- Effort: green at the model's default, yellow below, red above ---
+# Anthropic defaults: medium on Opus 5.5 and Haiku 5.5, high elsewhere.
+effort_rank() {
+  case "$1" in
+    low) echo 1 ;; medium) echo 2 ;; high) echo 3 ;; xhigh) echo 4 ;; max) echo 5 ;; *) echo 0 ;;
+  esac
+}
+effort_str=""
+if [ -n "$effort" ]; then
+  case "$model_id" in
+    *opus-5-5*|*haiku-5-5*) default_effort="medium" ;;
+    *)                      default_effort="high" ;;
+  esac
+  cur=$(effort_rank "$effort"); def=$(effort_rank "$default_effort")
+  if   [ "$cur" -eq 0 ];      then ecolor="$DIM"
+  elif [ "$cur" -eq "$def" ]; then ecolor="$GREEN_C"
+  elif [ "$cur" -lt "$def" ]; then ecolor="$YELLOW_C"
+  else                             ecolor="$RED_C"
+  fi
+  effort_str="${DIM}effort ${RESET}${ecolor}${effort}${RESET}"
+fi
+
+# --- Gauge: make_bar <pct> <label> <color> ---
+# Plain colored percentage by default; set FUELGAUGE_BARS=1 to add progress bars.
 make_bar() {
-  local pct=$1 label=$2 width=10
+  local pct=$1 label=$2 color=$3 width=10
+  case "${FUELGAUGE_BARS:-}" in
+    1|true|TRUE|yes|on) ;;
+    *) printf '%b%s%b %b%d%%%b' "$DIM" "$label" "$RESET" "$color" "$pct" "$RESET"; return ;;
+  esac
   local filled=$(((pct * width + 50) / 100))
   [ "$filled" -gt "$width" ] && filled=$width
+  [ "$filled" -lt 0 ] && filled=0
   local empty=$((width - filled))
-
-  local color
-  if   [ "$pct" -ge 90 ]; then color='\033[38;5;203m'   # red
-  elif [ "$pct" -ge 70 ]; then color='\033[38;5;221m'   # yellow
-  else                         color='\033[38;5;114m'   # green
-  fi
 
   local bar="" i
   i=0; while [ "$i" -lt "$filled" ]; do bar="${bar}█"; i=$((i+1)); done
   i=0; while [ "$i" -lt "$empty"  ]; do bar="${bar}░"; i=$((i+1)); done
 
-  printf '%b%s %b%s%b %3d%%%b' "$DIM" "$label" "$color" "$bar" "$RESET" "$pct" "$RESET"
+  printf '%b%s%b %b%s%b %3d%%%b' "$DIM" "$label" "$RESET" "$color" "$bar" "$RESET" "$pct" "$RESET"
 }
 
-YELLOW='\033[33m'
+# Context is % used: green under 50, yellow 50–79, red 80+
+used_color() {
+  if   [ "$1" -ge 80 ]; then printf '%s' "$RED_C"
+  elif [ "$1" -ge 50 ]; then printf '%s' "$YELLOW_C"
+  else                       printf '%s' "$GREEN_C"
+  fi
+}
+
+# Rate limits are % left: green 50+, yellow 20–49, red under 20
+left_color() {
+  if   [ "$1" -ge 50 ]; then printf '%s' "$GREEN_C"
+  elif [ "$1" -ge 20 ]; then printf '%s' "$YELLOW_C"
+  else                       printf '%s' "$RED_C"
+  fi
+}
+
+left_bar() {
+  local used=$1 label=$2 left
+  left=$((100 - used)); [ "$left" -lt 0 ] && left=0
+  make_bar "$left" "$label" "$(left_color "$left")"
+}
+
+# --- Time until the 5h window resets ---
+reset_str=""
+if [ -n "$five_reset" ]; then
+  secs=$((five_reset - $(date +%s)))
+  if [ "$secs" -gt 0 ]; then
+    h=$((secs / 3600)); m=$(((secs % 3600) / 60))
+    if [ "$h" -gt 0 ]; then reset_str=" ${DIM}resets ${h}h${m}m${RESET}"
+    else                    reset_str=" ${DIM}resets ${m}m${RESET}"
+    fi
+  fi
+fi
+
 SEP="${DIM} │ ${RESET}"
 out="${BOLD}${MAGENTA}${folder}${RESET}"
-[ -n "$branch" ] && out+="${SEP}${CYAN}(${branch})${RESET}"
-[ -n "$model"  ] && out+="${SEP}${DIM}${YELLOW}${model}${RESET}"
-out+="${SEP}$(make_bar "$ctx" "ctx")"
-out+="${SEP}$(make_bar "$fivehr" "5h")"
-out+="${SEP}$(make_bar "$sevenday" "7d")"
+[ -n "$branch" ]     && out+="${SEP}${CYAN}(${branch})${RESET}"
+[ -n "$model"  ]     && out+="${SEP}${DIM}${YELLOW}${model}${RESET}"
+[ -n "$effort_str" ] && out+="${SEP}${effort_str}"
+out+="${SEP}$(make_bar "$ctx" "ctx" "$(used_color "$ctx")")"
+[ -n "$fivehr" ]     && out+="${SEP}$(left_bar "$fivehr" "5h left")${reset_str}"
+[ -n "$sevenday" ]   && out+="${SEP}$(left_bar "$sevenday" "7d left")"
+if [ -n "$added" ] || [ -n "$removed" ]; then
+  out+="${SEP}${GREEN_C}+${added:-0}${RESET} ${RED_C}-${removed:-0}${RESET}"
+fi
 
 printf '%b' "$out"
