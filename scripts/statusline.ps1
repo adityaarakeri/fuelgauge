@@ -82,7 +82,13 @@ if ($effort) {
     $effortStr = "${DIM}effort $RESET$ecolor$effort$RESET"
 }
 
+# Plain colored percentage by default; set FUELGAUGE_BARS=1 to add progress bars.
+$showBars = @('1','true','yes','on') -contains "$env:FUELGAUGE_BARS".ToLower()
+
 function Make-Bar([int]$pct, [string]$label, [string]$color) {
+    if (-not $showBars) {
+        return ("{0}{1}{2} {3}{4}%{5}" -f $DIM, $label, $RESET, $color, $pct, $RESET)
+    }
     $width = 10
     $filled = [math]::Max([math]::Min([int][math]::Floor(($pct * $width + 50) / 100), $width), 0)
     $empty  = $width - $filled

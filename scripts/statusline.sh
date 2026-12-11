@@ -74,9 +74,14 @@ if [ -n "$effort" ]; then
   effort_str="${DIM}effort ${RESET}${ecolor}${effort}${RESET}"
 fi
 
-# --- Progress bar: make_bar <pct> <label> <color> ---
+# --- Gauge: make_bar <pct> <label> <color> ---
+# Plain colored percentage by default; set FUELGAUGE_BARS=1 to add progress bars.
 make_bar() {
   local pct=$1 label=$2 color=$3 width=10
+  case "${FUELGAUGE_BARS:-}" in
+    1|true|TRUE|yes|on) ;;
+    *) printf '%b%s%b %b%d%%%b' "$DIM" "$label" "$RESET" "$color" "$pct" "$RESET"; return ;;
+  esac
   local filled=$(((pct * width + 50) / 100))
   [ "$filled" -gt "$width" ] && filled=$width
   [ "$filled" -lt 0 ] && filled=0

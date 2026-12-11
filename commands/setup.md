@@ -83,8 +83,8 @@ Unix:
 echo '{"workspace":{"current_dir":"'"${CLAUDE_PLUGIN_ROOT}"'"},"context_window":{"used_percentage":28},"rate_limits":{"five_hour":{"used_percentage":47},"seven_day":{"used_percentage":19}}}' | "${CLAUDE_PLUGIN_ROOT}/scripts/statusline.sh"
 ```
 
-If the user sees a line like `folder │ (branch) │ ctx ███░░░░░░░  28% │ 5h left █████░░░░░  53% │ 7d left ████████░░  81%`, the install worked.
+If the user sees a line like `folder │ (branch) │ ctx 28% │ 5h left 53% │ 7d left 81%`, the install worked.
 
 ## Step 7: Tell the user to restart Claude Code
 
-The status line appears after the first message in a fresh session. If the 5h/7d bars never appear on a Claude.ai subscription, their Claude Code version may be older than v1.2.80 — tell them to run `npm i -g @anthropic-ai/claude-code`.
+The status line appears after the first message in a fresh session. If 5h/7d never appear on a Claude.ai subscription, their Claude Code version may be older than v1.2.80 — tell them to run `npm i -g @anthropic-ai/claude-code`.

@@ -19,10 +19,10 @@
 [![Shell: PowerShell](https://img.shields.io/badge/shell-PowerShell-5391FE?logo=powershell&logoColor=white)](scripts/statusline.ps1)
 [![Zero deps](https://img.shields.io/badge/runtime_deps-jq_%7C_git-lightgrey)](#requirements)
 
->A cross-platform Claude Code status line with folder, git branch, model, effort, and color-coded progress bars for context and for how much of your 5-hour and 7-day limits is left.
+>A cross-platform Claude Code status line with folder, git branch, model, effort, and color-coded context use and 5-hour and 7-day limits left, with optional progress bars.
 
 ```
-my-project │ (main*) │ Opus 5.5 │ effort medium │ ctx ███░░░░░░░  28% │ 5h left █████░░░░░  53% resets 2h14m │ 7d left ████████░░  81% │ +120 -34
+my-project │ (main*) │ Opus 5.5 │ effort medium │ ctx 28% │ 5h left 53% resets 2h14m │ 7d left 81% │ +120 -34
 ```
 
 - **ctx** is how much of the context window is used: green under 50%, yellow 50–79%, red at 80%+.
@@ -31,7 +31,18 @@ my-project │ (main*) │ Opus 5.5 │ effort medium │ ctx ███░░░
 - A `*` after the branch means the repo has uncommitted changes.
 - `+N -N` is lines added and removed this session.
 
-Items Claude Code doesn't send are left out. For example, the 5h and 7d bars only appear on a Claude.ai subscription, after the first reply.
+Items Claude Code doesn't send are left out. For example, 5h and 7d only appear on a Claude.ai subscription, after the first reply.
+
+### Progress bars (optional)
+
+Progress bars are off by default, since the colored percentage carries the same information and the bars add about 36 columns. To turn them on, set `FUELGAUGE_BARS=1`:
+
+```
+my-project │ (main*) │ Opus 5.5 │ effort medium │ ctx ███░░░░░░░  28% │ 5h left █████░░░░░  53% resets 2h14m │ 7d left ████████░░  81% │ +120 -34
+```
+
+- **macOS / Linux / WSL:** put the variable in front of the command in `~/.claude/settings.json`: `"command": "FUELGAUGE_BARS=1 ${CLAUDE_PLUGIN_ROOT}/scripts/statusline.sh"`. Or `export FUELGAUGE_BARS=1` in your shell profile.
+- **Windows:** run `setx FUELGAUGE_BARS 1` once, then restart Claude Code.
 
 ## Demo
 
@@ -55,7 +66,7 @@ Restart Claude Code after setup.
 
 - **macOS / Linux / WSL**: `jq` and `git`
 - **Windows (native PowerShell)**: `git` on PATH, PowerShell 5.1 or 7+
-- **Claude Code v1.2.80+** for 5h/7d bars (older versions leave the usage bars out)
+- **Claude Code v1.2.80+** for 5h/7d (older versions leave them out)
 
 ## Does this cost tokens or hit rate limits?
 
