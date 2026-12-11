@@ -7,7 +7,7 @@
     {
       "name": "fuelgauge",
       "source": "./",
-      "description": "Cross-platform status line with folder, git branch, and color-coded usage bars (context, 5h, 7d)."
+      "description": "Cross-platform status line with folder, git branch, and color-coded bars for context and for 5h/7d limits left."
     }
   ]
 }

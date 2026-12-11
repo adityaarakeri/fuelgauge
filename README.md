@@ -8,7 +8,7 @@
 
 [![Anthropic](https://img.shields.io/badge/Anthropic-Claude_Code-D97757?logo=anthropic&logoColor=white)](https://claude.com/claude-code)
 [![Plugin](https://img.shields.io/badge/Claude_Code-Plugin-8A63D2)](https://docs.claude.com/en/docs/claude-code/plugins)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue)](.claude-plugin/plugin.json)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue)](.claude-plugin/plugin.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
 [![macOS](https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white)](#requirements)
@@ -19,13 +19,19 @@
 [![Shell: PowerShell](https://img.shields.io/badge/shell-PowerShell-5391FE?logo=powershell&logoColor=white)](scripts/statusline.ps1)
 [![Zero deps](https://img.shields.io/badge/runtime_deps-jq_%7C_git-lightgrey)](#requirements)
 
->A cross-platform Claude Code status line with folder, git branch, and color-coded progress bars for context, 5-hour, and 7-day usage.
+>A cross-platform Claude Code status line with folder, git branch, model, effort, and color-coded progress bars for context and for how much of your 5-hour and 7-day limits is left.
 
 ```
-my-project | (main) │ ctx ███░░░░░░░  28% │ 5h █████░░░░░  47% │ 7d ██░░░░░░░░  19%
+my-project │ (main*) │ Opus 5.5 │ effort medium │ ctx ███░░░░░░░  28% │ 5h left █████░░░░░  53% resets 2h14m │ 7d left ████████░░  81% │ +120 -34
 ```
 
-Green under 70%, yellow 70–89%, red at 90%+.
+- **ctx** is how much of the context window is used: green under 50%, yellow 50–79%, red at 80%+.
+- **5h left / 7d left** are how much of each rate limit is left: green at 50%+, yellow 20–49%, red under 20%. The 5h bar also shows when the window resets.
+- **effort** is green at the model's default (medium on Opus 5.5 and Haiku 5.5, high on other models), yellow below it, red above it.
+- A `*` after the branch means the repo has uncommitted changes.
+- `+N -N` is lines added and removed this session.
+
+Items Claude Code doesn't send are left out. For example, the 5h and 7d bars only appear on a Claude.ai subscription, after the first reply.
 
 ## Demo
 
@@ -49,7 +55,7 @@ Restart Claude Code after setup.
 
 - **macOS / Linux / WSL**: `jq` and `git`
 - **Windows (native PowerShell)**: `git` on PATH, PowerShell 5.1 or 7+
-- **Claude Code v1.2.80+** for 5h/7d bars (older versions will show `0%` for usage bars)
+- **Claude Code v1.2.80+** for 5h/7d bars (older versions leave the usage bars out)
 
 ## Does this cost tokens or hit rate limits?
 
