@@ -86,7 +86,7 @@ make_bar() {
   i=0; while [ "$i" -lt "$filled" ]; do bar="${bar}█"; i=$((i+1)); done
   i=0; while [ "$i" -lt "$empty"  ]; do bar="${bar}░"; i=$((i+1)); done
 
-  printf '%b%s %b%s%b %3d%%%b' "$DIM" "$label" "$color" "$bar" "$RESET" "$pct" "$RESET"
+  printf '%b%s%b %b%s%b %3d%%%b' "$DIM" "$label" "$RESET" "$color" "$bar" "$RESET" "$pct" "$RESET"
 }
 
 # Context is % used: green under 50, yellow 50–79, red 80+

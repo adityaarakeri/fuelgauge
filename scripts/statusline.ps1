@@ -87,7 +87,7 @@ function Make-Bar([int]$pct, [string]$label, [string]$color) {
     $filled = [math]::Max([math]::Min([int][math]::Floor(($pct * $width + 50) / 100), $width), 0)
     $empty  = $width - $filled
     $bar = ("█" * $filled) + ("░" * $empty)
-    return ("{0}{1} {2}{3}{4} {5,3}%{6}" -f $DIM, $label, $color, $bar, $RESET, $pct, $RESET)
+    return ("{0}{1}{2} {3}{4}{5} {6,3}%{7}" -f $DIM, $label, $RESET, $color, $bar, $RESET, $pct, $RESET)
 }
 
 # Context is % used: green under 50, yellow 50-79, red 80+
