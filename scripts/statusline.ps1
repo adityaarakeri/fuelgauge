@@ -3,6 +3,12 @@
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $raw = [Console]::In.ReadToEnd()
+
+# Debug: set FUELGAUGE_DEBUG=1 to save the JSON Claude Code sends, e.g. to see
+# whether rate_limits is present. Written to %TEMP%.
+if (@('1','true','yes','on') -contains "$env:FUELGAUGE_DEBUG".ToLower()) {
+    try { Set-Content -Path (Join-Path ([IO.Path]::GetTempPath()) 'fuelgauge-input.json') -Value $raw -Encoding UTF8 -NoNewline } catch { }
+}
 try { $data = $raw | ConvertFrom-Json } catch { $data = $null }
 
 $e = [char]27

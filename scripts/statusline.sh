@@ -4,6 +4,12 @@
 
 input=$(cat)
 
+# Debug: set FUELGAUGE_DEBUG=1 to save the JSON Claude Code sends, e.g. to see
+# whether rate_limits is present. Written to $TMPDIR (or /tmp).
+case "${FUELGAUGE_DEBUG:-}" in
+  1|true|TRUE|yes|on) printf '%s' "$input" > "${TMPDIR:-/tmp}/fuelgauge-input.json" 2>/dev/null ;;
+esac
+
 # --- Style ---
 BOLD='\033[1m'; DIM='\033[2m'; RESET='\033[0m'
 CYAN='\033[36m'; MAGENTA='\033[35m'; YELLOW='\033[33m'
