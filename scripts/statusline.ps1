@@ -27,6 +27,53 @@ function Get-PropOrDefault($obj, $path, $default) {
     } catch { return $default }
 }
 
+# Epoch seconds from epoch s/ms, an ISO string, or a DateTime; $null if unknown
+function ConvertTo-Epoch($v) {
+    if ($null -eq $v) { return $null }
+    try {
+        if ($v -is [DateTime]) { return ([DateTimeOffset]$v.ToUniversalTime()).ToUnixTimeSeconds() }
+        if ($v -is [string]) { return [DateTimeOffset]::Parse($v, [Globalization.CultureInfo]::InvariantCulture).ToUnixTimeSeconds() }
+        $n = [double]$v; if ($n -gt 1e12) { $n = $n / 1000 }
+        return [long][math]::Floor($n)
+    } catch { return $null }
+}
+
+# --- Remember the last rate limits so 5h/7d show right after a restart ---
+# Claude Code sends rate_limits only after the first reply of a session. Until
+# then, show the last values seen (marked ~), dropping any window that has reset.
+$rlDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'fuelgauge' } else { Join-Path ([IO.Path]::GetTempPath()) 'fuelgauge' }
+$rlCache = Join-Path $rlDir 'rate_limits.json'
+$rlMark = ""
+$nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$rlLive = Get-PropOrDefault $data @('rate_limits') $null
+if ($rlLive -is [System.Management.Automation.PSCustomObject]) {
+    try {
+        if (-not (Test-Path $rlDir)) { New-Item -ItemType Directory -Path $rlDir -Force | Out-Null }
+        $json = [pscustomobject]@{ saved_at = $nowEpoch; rate_limits = $rlLive } | ConvertTo-Json -Depth 5 -Compress
+        $tmp = "$rlCache.$PID"
+        Set-Content -Path $tmp -Value $json -Encoding UTF8
+        Move-Item -Path $tmp -Destination $rlCache -Force
+    } catch { }
+} elseif ($data -and (Test-Path $rlCache)) {
+    try {
+        $c = Get-Content -Raw -Path $rlCache | ConvertFrom-Json
+        $saved = [long](Get-PropOrDefault $c @('saved_at') 0)
+        $windowLen = [ordered]@{ five_hour = 18000; seven_day = 604800 }
+        $keep = [ordered]@{}
+        foreach ($k in $windowLen.Keys) {
+            $w = Get-PropOrDefault $c @('rate_limits', $k) $null
+            if ($null -eq $w) { continue }
+            $r = ConvertTo-Epoch (Get-PropOrDefault $w @('resets_at') $null)
+            $fresh = if ($null -ne $r) { $r -gt $nowEpoch } else { ($saved + $windowLen[$k]) -gt $nowEpoch }
+            if ($fresh) { $keep[$k] = $w }
+        }
+        if ($keep.Count -gt 0) {
+            $data | Add-Member -NotePropertyName rate_limits -NotePropertyValue ([pscustomobject]$keep) -Force
+            $rlMark = "~"
+        }
+    } catch { }
+}
+
 $cwd = Get-PropOrDefault $data @('workspace','current_dir') (Get-PropOrDefault $data @('cwd') (Get-Location).Path)
 $ctx = [int][math]::Floor([double](Get-PropOrDefault $data @('context_window','used_percentage') 0))
 
@@ -91,15 +138,15 @@ if ($effort) {
 # Plain colored percentage by default; set FUELGAUGE_BARS=1 to add progress bars.
 $showBars = @('1','true','yes','on') -contains "$env:FUELGAUGE_BARS".ToLower()
 
-function Make-Bar([int]$pct, [string]$label, [string]$color) {
+function Make-Bar([int]$pct, [string]$label, [string]$color, [string]$mark = "") {
     if (-not $showBars) {
-        return ("{0}{1}{2} {3}{4}%{5}" -f $DIM, $label, $RESET, $color, $pct, $RESET)
+        return ("{0}{1}{2} {3}{4}{5}%{6}" -f $DIM, $label, $RESET, $color, $mark, $pct, $RESET)
     }
     $width = 10
     $filled = [math]::Max([math]::Min([int][math]::Floor(($pct * $width + 50) / 100), $width), 0)
     $empty  = $width - $filled
     $bar = ("█" * $filled) + ("░" * $empty)
-    return ("{0}{1}{2} {3}{4}{5} {6,3}%{7}" -f $DIM, $label, $RESET, $color, $bar, $RESET, $pct, $RESET)
+    return ("{0}{1}{2} {3}{4}{5} {6,4}{7}" -f $DIM, $label, $RESET, $color, $bar, $RESET, "$mark$pct%", $RESET)
 }
 
 # Context is % used: green under 50, yellow 50-79, red 80+
@@ -118,7 +165,7 @@ function Get-LeftColor([int]$pct) {
 
 function Make-LeftBar($usedRaw, [string]$label) {
     $left = [math]::Max(100 - [int][math]::Floor([double]$usedRaw), 0)
-    return (Make-Bar $left $label (Get-LeftColor $left))
+    return (Make-Bar $left $label (Get-LeftColor $left) $rlMark)
 }
 
 # --- Time until the 5h window resets (epoch s/ms, ISO string, or DateTime) ---

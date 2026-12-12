@@ -21,6 +21,30 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 
+# --- Remember the last rate limits so 5h/7d show right after a restart ---
+# Claude Code sends rate_limits only after the first reply of a session. Until
+# then, show the last values seen (marked ~), dropping any window that has reset.
+rl_cache="${XDG_CACHE_HOME:-$HOME/.cache}/fuelgauge/rate_limits.json"
+rl_mark=""
+if printf '%s' "$input" | jq -e '.rate_limits | type == "object"' >/dev/null 2>&1; then
+  mkdir -p "${rl_cache%/*}" 2>/dev/null \
+    && printf '%s' "$input" | jq -c --argjson now "$(date +%s)" '{saved_at: $now, rate_limits}' > "$rl_cache.$$" 2>/dev/null \
+    && mv -f "$rl_cache.$$" "$rl_cache" 2>/dev/null
+  rm -f "$rl_cache.$$" 2>/dev/null
+elif [ -f "$rl_cache" ]; then
+  merged=$(printf '%s' "$input" | jq -c --argjson now "$(date +%s)" --slurpfile c "$rl_cache" '
+    def epoch: if type == "number" then (if . > 1e12 then ./1000 else . end | floor)
+      elif type == "string" then (try (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) catch null)
+      else null end;
+    {five_hour: 18000, seven_day: 604800} as $len
+    | ($c[0].saved_at // 0) as $saved
+    | (($c[0].rate_limits // {}) | with_entries(select(
+        (.value.resets_at | epoch) as $r
+        | if $r != null then $r > $now else $saved + ($len[.key] // 0) > $now end))) as $rl
+    | if ($rl | length) > 0 then . + {rate_limits: $rl} else empty end' 2>/dev/null)
+  if [ -n "$merged" ]; then input=$merged; rl_mark="~"; fi
+fi
+
 j() { printf '%s' "$input" | jq -r "$1"; }
 
 cwd=$(j '.workspace.current_dir // .cwd // "."')
@@ -80,13 +104,13 @@ if [ -n "$effort" ]; then
   effort_str="${DIM}effort ${RESET}${ecolor}${effort}${RESET}"
 fi
 
-# --- Gauge: make_bar <pct> <label> <color> ---
+# --- Gauge: make_bar <pct> <label> <color> [mark] ---
 # Plain colored percentage by default; set FUELGAUGE_BARS=1 to add progress bars.
 make_bar() {
-  local pct=$1 label=$2 color=$3 width=10
+  local pct=$1 label=$2 color=$3 mark=${4:-} width=10
   case "${FUELGAUGE_BARS:-}" in
     1|true|TRUE|yes|on) ;;
-    *) printf '%b%s%b %b%d%%%b' "$DIM" "$label" "$RESET" "$color" "$pct" "$RESET"; return ;;
+    *) printf '%b%s%b %b%s%d%%%b' "$DIM" "$label" "$RESET" "$color" "$mark" "$pct" "$RESET"; return ;;
   esac
   local filled=$(((pct * width + 50) / 100))
   [ "$filled" -gt "$width" ] && filled=$width
@@ -97,7 +121,7 @@ make_bar() {
   i=0; while [ "$i" -lt "$filled" ]; do bar="${bar}█"; i=$((i+1)); done
   i=0; while [ "$i" -lt "$empty"  ]; do bar="${bar}░"; i=$((i+1)); done
 
-  printf '%b%s%b %b%s%b %3d%%%b' "$DIM" "$label" "$RESET" "$color" "$bar" "$RESET" "$pct" "$RESET"
+  printf '%b%s%b %b%s%b %4s%b' "$DIM" "$label" "$RESET" "$color" "$bar" "$RESET" "${mark}${pct}%" "$RESET"
 }
 
 # Context is % used: green under 50, yellow 50–79, red 80+
@@ -119,7 +143,7 @@ left_color() {
 left_bar() {
   local used=$1 label=$2 left
   left=$((100 - used)); [ "$left" -lt 0 ] && left=0
-  make_bar "$left" "$label" "$(left_color "$left")"
+  make_bar "$left" "$label" "$(left_color "$left")" "$rl_mark"
 }
 
 # --- Time until the 5h window resets ---
