@@ -44,6 +44,10 @@ my-project │ (main*) │ Opus 5.5 │ effort medium │ ctx ███░░░
 - **macOS / Linux / WSL:** put the variable in front of the command in `~/.claude/settings.json`: `"command": "FUELGAUGE_BARS=1 ${CLAUDE_PLUGIN_ROOT}/scripts/statusline.sh"`. Or `export FUELGAUGE_BARS=1` in your shell profile.
 - **Windows:** run `setx FUELGAUGE_BARS 1` once, then restart Claude Code.
 
+### Debugging missing 5h / 7d limits
+
+The 5h and 7d items appear only when Claude Code includes `rate_limits` in the JSON it sends to the status line. That happens for Claude.ai Pro and Max subscribers, after the first model reply in a session. Until that first reply, fuelgauge shows the last values it saw, marked with `~` (for example `5h left ~70%`), and drops any window that has reset since. The saved values live in `~/.cache/fuelgauge/` (`%LOCALAPPDATA%\fuelgauge\` on Windows). To see what Claude Code actually sends, set `FUELGAUGE_DEBUG=1` the same way as `FUELGAUGE_BARS` above. Each refresh then writes the input to `fuelgauge-input.json` in your temp directory (`$TMPDIR` or `/tmp` on macOS / Linux, `%TEMP%` on Windows).
+
 ## Demo
 
 ![fuelgauge status line](demo.png)
